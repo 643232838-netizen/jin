@@ -14,6 +14,7 @@ public class InMemoryDatabase {
     private final Map<Long, User> users = new ConcurrentHashMap<>();
     private final Map<Long, Product> products = new ConcurrentHashMap<>();
     private final Map<Long, Integer> inventory = new ConcurrentHashMap<>();
+    private final Map<Long, Object> inventoryLocks = new ConcurrentHashMap<>();
     private final List<StockMovement> movements = new CopyOnWriteArrayList<>();
     private final List<OperationLog> logs = new CopyOnWriteArrayList<>();
 
@@ -28,10 +29,12 @@ public class InMemoryDatabase {
     public User saveUser(User user) { users.put(user.id(), user); return user; }
 
     public synchronized Product saveProduct(String sku, String name, String description, double unitPrice, int threshold) {
+        productBySku(sku).ifPresent(existing -> { throw new IllegalArgumentException("SKU 已存在"); });
         long id = productSeq.incrementAndGet();
         Product product = new Product(id, sku, name, description, unitPrice, threshold);
         products.put(id, product);
         inventory.put(id, 0);
+        inventoryLocks.put(id, new Object());
         return product;
     }
 
@@ -41,6 +44,24 @@ public class InMemoryDatabase {
     public int inventoryOf(long productId) { return inventory.getOrDefault(productId, 0); }
     public synchronized void setInventory(long productId, int quantity) { inventory.put(productId, quantity); }
     public Map<Long, Integer> inventorySnapshot() { return Map.copyOf(inventory); }
+
+    public StockMovement applyInventoryMovement(long productId, MovementType type, int qty, String operator, String reason) {
+        synchronized (inventoryLock(productId)) {
+            int beforeQty = inventory.getOrDefault(productId, 0);
+            int afterQty = type == MovementType.INBOUND ? beforeQty + qty : beforeQty - qty;
+            if (afterQty < 0) throw new IllegalArgumentException("库存不足");
+            inventory.put(productId, afterQty);
+            return saveMovement(productId, type, qty, beforeQty, afterQty, operator, reason);
+        }
+    }
+
+    public StockMovement adjustInventory(long productId, int targetQty, String operator, String reason) {
+        synchronized (inventoryLock(productId)) {
+            int beforeQty = inventory.getOrDefault(productId, 0);
+            inventory.put(productId, targetQty);
+            return saveMovement(productId, MovementType.ADJUSTMENT, Math.abs(targetQty - beforeQty), beforeQty, targetQty, operator, reason);
+        }
+    }
 
     public synchronized StockMovement saveMovement(long productId, MovementType type, int qty, int beforeQty, int afterQty, String operator, String reason) {
         StockMovement movement = new StockMovement(movementSeq.incrementAndGet(), productId, type, qty, beforeQty, afterQty, operator, reason, java.time.LocalDateTime.now());
@@ -57,4 +78,8 @@ public class InMemoryDatabase {
     }
 
     public List<OperationLog> logs() { return List.copyOf(logs); }
+
+    private Object inventoryLock(long productId) {
+        return inventoryLocks.computeIfAbsent(productId, ignored -> new Object());
+    }
 }

@@ -20,11 +20,10 @@ public class InventoryService {
     public StockMovement adjust(Map<String, String> payload, String operator) {
         long productId = Long.parseLong(required(payload, "productId"));
         Product product = db.productById(productId).orElseThrow(() -> new IllegalArgumentException("商品不存在"));
-        int before = db.inventoryOf(productId);
         int target = Integer.parseInt(required(payload, "targetQuantity"));
-        db.setInventory(productId, target);
-        StockMovement movement = db.saveMovement(productId, MovementType.ADJUSTMENT, Math.abs(target - before), before, target, operator, required(payload, "reason"));
-        logService.log(operator, "ADJUST_STOCK", "调整库存: " + product.sku() + " 从 " + before + " 到 " + target);
+        if (target < 0) throw new IllegalArgumentException("目标库存不能小于 0");
+        StockMovement movement = db.adjustInventory(productId, target, operator, required(payload, "reason"));
+        logService.log(operator, "ADJUST_STOCK", "调整库存: " + product.sku() + " 从 " + movement.beforeQuantity() + " 到 " + movement.afterQuantity());
         return movement;
     }
 
@@ -32,11 +31,8 @@ public class InventoryService {
         long productId = Long.parseLong(required(payload, "productId"));
         Product product = db.productById(productId).orElseThrow(() -> new IllegalArgumentException("商品不存在"));
         int quantity = Integer.parseInt(required(payload, "quantity"));
-        int before = db.inventoryOf(productId);
-        int after = type == MovementType.INBOUND ? before + quantity : before - quantity;
-        if (after < 0) throw new IllegalArgumentException("库存不足");
-        db.setInventory(productId, after);
-        StockMovement movement = db.saveMovement(productId, type, quantity, before, after, operator, required(payload, "reason"));
+        if (quantity <= 0) throw new IllegalArgumentException("数量必须大于 0");
+        StockMovement movement = db.applyInventoryMovement(productId, type, quantity, operator, required(payload, "reason"));
         logService.log(operator, type.name(), (type == MovementType.INBOUND ? "入库" : "出库") + ": " + product.sku() + ", 数量 " + quantity);
         return movement;
     }

@@ -16,7 +16,6 @@ public class ProductService {
 
     public Product create(Map<String, String> payload, String operator) {
         String sku = required(payload, "sku");
-        db.productBySku(sku).ifPresent(p -> { throw new IllegalArgumentException("SKU 已存在"); });
         Product product = db.saveProduct(sku, required(payload, "name"), payload.getOrDefault("description", ""),
                 Double.parseDouble(required(payload, "unitPrice")), Integer.parseInt(required(payload, "alertThreshold")));
         logService.log(operator, "CREATE_PRODUCT", "创建商品: " + product.sku());
